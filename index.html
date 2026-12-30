@@ -34,7 +34,7 @@ button{border:0;border-radius:10px;padding:10px 15px;background:var(--accent);co
 <div class="voice-card"><strong>Person 2 · Other person</strong><label for="voice2">Voice</label><select id="voice2"></select><button class="secondary" id="test2" style="margin-top:9px">Test voice</button></div>
 <label for="rate">Speaking speed <span id="rateValue">1.0×</span></label><input id="rate" type="range" min="0.6" max="1.5" step="0.1" value="1">
 <label for="pitch">Pitch <span id="pitchValue">1.0</span></label><input id="pitch" type="range" min="0.6" max="1.5" step="0.1" value="1">
-<div class="actions"><button class="green" id="play">▶ Play conversation</button><button class="secondary" id="pause">Pause</button><button class="secondary" id="resume">Resume</button><button class="danger" id="stop">Stop</button></div>
+<div class="actions"><button class="green" id="play">▶ Play conversation</button><button class="secondary" id="pause">Pause</button><button class="secondary" id="resume">Resume</button><button class="danger" id="stop">Stop</button><button class="green" id="export">Export video with TTS</button></div>
 <p class="status" id="status" aria-live="polite">Ready. Add messages to get started.</p>
 </aside>
 <section class="panel">
@@ -123,6 +123,65 @@ $('clear').addEventListener('click',()=>{stopPlayback(false);pairs=[];render();$
 $('sample').addEventListener('click',()=>{stopPlayback(false);pairs=[{you:'Hey! Do you want to make a video today?',other:'Sure! What should the video be about?'},{you:'Maybe a funny story with two characters.',other:'That sounds great. Let’s get started!'}];render();setStatus('Example conversation loaded.')});
 $('rate').addEventListener('input',e=>$('rateValue').textContent=Number(e.target.value).toFixed(1)+'×');
 $('pitch').addEventListener('input',e=>$('pitchValue').textContent=Number(e.target.value).toFixed(1));
+
+async function exportVideo(){
+ if(!pairs.some(p=>p.you.trim()||p.other.trim())){setStatus('Add some messages before exporting.');return}
+ if(!navigator.mediaDevices?.getDisplayMedia||!window.MediaRecorder){setStatus('Video recording is not supported in this browser. Try desktop Chrome or Edge.');return}
+ stopPlayback(false);
+ let capture;
+ try{
+  setStatus('Choose this browser tab in the sharing window and turn on “Share tab audio”.');
+  capture=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});
+  const audioTracks=capture.getAudioTracks();
+  if(!audioTracks.length){capture.getTracks().forEach(t=>t.stop());setStatus('No tab audio was shared. Try again and enable “Share tab audio” so the TTS is included.');return}
+  const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;
+  const ctx=canvas.getContext('2d');
+  const videoStream=canvas.captureStream(30);
+  const stream=new MediaStream([...videoStream.getVideoTracks(),...audioTracks]);
+  const mimeTypes=['video/mp4;codecs=h264,aac','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
+  const mimeType=mimeTypes.find(t=>MediaRecorder.isTypeSupported(t))||'';
+  const recorder=new MediaRecorder(stream,mimeType?{mimeType}:undefined);
+  const chunks=[];
+  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  const finished=new Promise(resolve=>recorder.onstop=resolve);
+  recorder.start(250);
+  const draw=(speaker,line,idx,total)=>{
+   const grad=ctx.createLinearGradient(0,0,1280,720);grad.addColorStop(0,'#202743');grad.addColorStop(1,'#10131c');ctx.fillStyle=grad;ctx.fillRect(0,0,1280,720);
+   ctx.fillStyle='#f4f6fb';ctx.font='bold 48px system-ui';ctx.fillText('Vid Maker',76,100);
+   ctx.fillStyle='#aab4c6';ctx.font='24px system-ui';ctx.fillText('Two-voice conversation',78,143);
+   ctx.fillStyle='#8b7cff';ctx.font='bold 22px system-ui';ctx.fillText(speaker.toUpperCase(),80,270);
+   ctx.fillStyle='#f4f6fb';ctx.font='40px system-ui';
+   const words=line.split(/\s+/);let rows=[],row='';
+   for(const word of words){const test=row?row+' '+word:word;if(ctx.measureText(test).width>1100&&row){rows.push(row);row=word}else row=test}
+   if(row)rows.push(row);
+   rows.slice(0,6).forEach((r,i)=>ctx.fillText(r,80,350+i*58));
+   ctx.fillStyle='#aab4c6';ctx.font='18px system-ui';ctx.fillText('MESSAGE '+(idx+1)+' / '+total,80,650);
+  };
+  const seq=[];pairs.forEach(p=>{if(p.you.trim())seq.push({speaker:'Person 1 · You',text:p.you,voice:selectedVoice('voice1')});if(p.other.trim())seq.push({speaker:'Person 2 · Other person',text:p.other,voice:selectedVoice('voice2')})});
+  for(let i=0;i<seq.length;i++){
+   const item=seq[i];draw(item.speaker,item.text,i,seq.length);
+   await new Promise(resolve=>{
+    const u=new SpeechSynthesisUtterance(item.text);if(item.voice)u.voice=item.voice;u.rate=Number($('rate').value);u.pitch=Number($('pitch').value);
+    u.onend=resolve;u.onerror=resolve;speechSynthesis.speak(u);
+   });
+   await new Promise(r=>setTimeout(r,350));
+  }
+  speechSynthesis.cancel();
+  await new Promise(r=>setTimeout(r,700));
+  recorder.stop();await finished;
+  const type=recorder.mimeType||mimeType||'video/webm';
+  const ext=type.includes('mp4')?'mp4':'webm';
+  const blob=new Blob(chunks,{type});
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='vid-maker-conversation.'+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  setStatus('Export complete: '+ext.toUpperCase()+' video with TTS audio.');
+  capture.getTracks().forEach(t=>t.stop());videoStream.getTracks().forEach(t=>t.stop());
+ }catch(err){
+  if(capture)capture.getTracks().forEach(t=>t.stop());
+  setStatus(err.name==='NotAllowedError'?'Export cancelled. Allow tab sharing to export.':'Export failed: '+err.message);
+ }
+}
+$('export').addEventListener('click',exportVideo);
+
 render();
 </script>
 </body>
