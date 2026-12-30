@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vid Maker — Two Voice Conversation</title>
+<style>
+:root{color-scheme:dark;--bg:#10131c;--panel:#191f2d;--panel2:#222b3d;--text:#f4f6fb;--muted:#aab4c6;--accent:#8b7cff;--accent2:#45d6b0;--border:#303b50}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#202743 0,#10131c 48%);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+header{max-width:1100px;margin:auto;padding:34px 22px 18px}h1{font-size:clamp(28px,5vw,42px);margin:0 0 6px;letter-spacing:-1.2px}.sub{color:var(--muted);margin:0}
+main{max-width:1100px;margin:auto;padding:0 22px 48px;display:grid;grid-template-columns:320px 1fr;gap:18px}
+.panel{background:rgba(25,31,45,.94);border:1px solid var(--border);border-radius:18px;padding:20px;box-shadow:0 14px 40px #0003}
+h2{font-size:17px;margin:0 0 14px}label{display:block;color:var(--muted);font-size:13px;margin:14px 0 6px}
+select,input,textarea,button{font:inherit}select,input,textarea{width:100%;background:#101724;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px 12px;outline:none}select:focus,input:focus,textarea:focus{border-color:var(--accent)}
+.voice-card{padding:12px;background:var(--panel2);border-radius:12px;margin-top:12px}.voice-card strong{display:block;margin-bottom:3px}.hint{font-size:12px;color:var(--muted)}
+button{border:0;border-radius:10px;padding:10px 15px;background:var(--accent);color:white;font-weight:650;cursor:pointer}button:hover{filter:brightness(1.1)}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#303b50}.green{background:#168b70}.danger{background:#7d3445}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.editor-head{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:12px}.counter{font-size:13px;color:var(--muted);white-space:nowrap}
+.message{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:start;padding:12px;background:#121a28;border:1px solid var(--border);border-radius:12px;margin:9px 0}
+.num{width:30px;height:30px;border-radius:9px;background:#303b50;display:grid;place-items:center;font-size:12px;color:#dce3f2}
+.message textarea{min-height:66px;resize:vertical}.message small{display:block;color:var(--muted);margin:0 0 5px}.remove{background:transparent;color:#ff9aa9;padding:5px 8px}
+.playing{border-color:var(--accent2);box-shadow:0 0 0 1px var(--accent2) inset}.speaker{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--accent2);font-weight:750}
+.playback{margin-top:18px;padding:16px;border-radius:14px;background:#101724;border:1px solid var(--border)}.now{font-size:12px;color:var(--muted);margin-bottom:7px}.spoken{font-size:20px;min-height:56px;white-space:pre-wrap}
+.status{color:var(--muted);font-size:12px;margin-top:10px}.empty{color:var(--muted);text-align:center;padding:34px 12px;border:1px dashed var(--border);border-radius:12px}
+@media(max-width:760px){main{grid-template-columns:1fr}header{padding-top:24px}.panel{padding:16px}}
+</style>
+</head>
+<body>
+<header><h1>Vid Maker</h1><p class="sub">Build a conversation between two voices, then play it like a video script.</p></header>
+<main>
+<aside class="panel">
+<h2>Voice setup</h2>
+<p class="hint">Choose a voice for each person. Available voices come from your browser and device.</p>
+<div class="voice-card"><strong>Person 1 · You</strong><label for="voice1">Voice</label><select id="voice1"></select><button class="secondary" id="test1" style="margin-top:9px">Test voice</button></div>
+<div class="voice-card"><strong>Person 2 · Other person</strong><label for="voice2">Voice</label><select id="voice2"></select><button class="secondary" id="test2" style="margin-top:9px">Test voice</button></div>
+<label for="rate">Speaking speed <span id="rateValue">1.0×</span></label><input id="rate" type="range" min="0.6" max="1.5" step="0.1" value="1">
+<label for="pitch">Pitch <span id="pitchValue">1.0</span></label><input id="pitch" type="range" min="0.6" max="1.5" step="0.1" value="1">
+<div class="actions"><button class="green" id="play">▶ Play conversation</button><button class="secondary" id="pause">Pause</button><button class="secondary" id="resume">Resume</button><button class="danger" id="stop">Stop</button></div>
+<p class="status" id="status" aria-live="polite">Ready. Add messages to get started.</p>
+</aside>
+<section class="panel">
+<div class="editor-head"><div><h2 style="margin:0">Conversation messages</h2><div class="hint">Each pair contains one message from each person.</div></div><div class="counter" id="counter">0 / 50 pairs</div></div>
+<div id="messages"></div>
+<div class="actions"><button id="add">＋ Add message pair</button><button class="secondary" id="sample">Load example</button><button class="secondary" id="clear">Clear all</button></div>
+<div class="playback"><div class="now" id="now">UP NEXT</div><div class="spoken" id="spoken">Your spoken text will appear here.</div></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const messagesEl=$('messages');
+let pairs=[];
+let voices=[];
+let currentIndex=-1;
+let isPlaying=false;
+let runToken=0;
+const MAX_PAIRS=50;
+function setStatus(s){$('status').textContent=s}
+function loadVoices(){
+ voices=speechSynthesis.getVoices();
+ if(!voices.length){setTimeout(loadVoices,250);return}
+ const selects=[$('voice1'),$('voice2')];
+ const previous=selects.map(s=>s.value);
+ selects.forEach((sel,i)=>{
+  sel.innerHTML='';
+  voices.forEach((v,n)=>{const o=document.createElement('option');o.value=String(n);o.textContent=v.name+' ('+v.lang+')'+(v.default?' — Default':'' );sel.appendChild(o)});
+  if(previous[i]&&voices[Number(previous[i])])sel.value=previous[i];
+ });
+ if(!previous[0]&&voices.length){$('voice1').value=String(voices.findIndex(v=>v.default)>=0?voices.findIndex(v=>v.default):0);$('voice2').value=String(voices.findIndex(v=>v!==voices[Number($('voice1').value)])>=0?voices.findIndex(v=>v!==voices[Number($('voice1').value)]):0)}
+}
+speechSynthesis.onvoiceschanged=loadVoices;loadVoices();
+function render(){
+ messagesEl.innerHTML='';
+ if(!pairs.length){messagesEl.innerHTML='<div class="empty">No messages yet. Click “Add message pair” to start.</div>'}
+ pairs.forEach((pair,i)=>{
+  const wrap=document.createElement('div');wrap.className='message'+(currentIndex===i*2||currentIndex===i*2+1?' playing':'');
+  const num=document.createElement('div');num.className='num';num.textContent=i+1;
+  const fields=document.createElement('div');
+  const a=document.createElement('div');a.innerHTML='<small class="speaker">Person 1 · You</small>';
+  const ta=document.createElement('textarea');ta.placeholder='Write what you say...';ta.value=pair.you;ta.maxLength=3000;ta.addEventListener('input',()=>pair.you=ta.value);a.appendChild(ta);
+  const b=document.createElement('div');b.style.marginTop='10px';b.innerHTML='<small class="speaker" style="color:#b69cff">Person 2 · Other person</small>';
+  const tb=document.createElement('textarea');tb.placeholder='Write their reply...';tb.value=pair.other;tb.maxLength=3000;tb.addEventListener('input',()=>pair.other=tb.value);b.appendChild(tb);
+  fields.append(a,b);
+  const del=document.createElement('button');del.className='remove';del.textContent='✕';del.title='Remove pair';del.addEventListener('click',()=>{stopPlayback();pairs.splice(i,1);render()});
+  wrap.append(num,fields,del);messagesEl.appendChild(wrap);
+ });
+ $('counter').textContent=pairs.length+' / '+MAX_PAIRS+' pairs';
+ $('add').disabled=pairs.length>=MAX_PAIRS;
+}
+function addPair(you='',other=''){if(pairs.length>=MAX_PAIRS)return;pairs.push({you,other});render()}
+function selectedVoice(id){return voices[Number($(id).value)]||null}
+function speak(text,voice,token){
+ return new Promise(resolve=>{
+  if(token!==runToken)return resolve();
+  const utter=new SpeechSynthesisUtterance(text);
+  if(voice)utter.voice=voice;
+  utter.rate=Number($('rate').value);utter.pitch=Number($('pitch').value);
+  utter.onend=()=>resolve();utter.onerror=()=>resolve();
+  speechSynthesis.speak(utter);
+ });
+}
+async function play(){
+ if(!('speechSynthesis'in window)){setStatus('Text-to-speech is not supported in this browser. Try Chrome or Edge.');return}
+ stopPlayback(false);const token=++runToken;isPlaying=true;currentIndex=-1;render();
+ const sequence=[];pairs.forEach(p=>{sequence.push({who:'Person 1 · You',text:p.you,voice:selectedVoice('voice1')});sequence.push({who:'Person 2 · Other person',text:p.other,voice:selectedVoice('voice2')})});
+ const usable=sequence.filter(x=>x.text.trim());
+ if(!usable.length){setStatus('Add some text before playing.');isPlaying=false;return}
+ for(let i=0;i<sequence.length;i++){
+  const item=sequence[i];if(token!==runToken)return;
+  if(!item.text.trim())continue;
+  currentIndex=i;$('now').textContent='NOW SPEAKING · '+item.who;$('spoken').textContent=item.text;render();setStatus('Playing message '+(i+1)+' of '+sequence.length+'…');
+  await speak(item.text,item.voice,token);
+ }
+ if(token===runToken){isPlaying=false;currentIndex=-1;render();$('now').textContent='FINISHED';setStatus('Conversation finished. Press Play to hear it again.')}
+}
+function stopPlayback(update=true){runToken++;speechSynthesis.cancel();isPlaying=false;currentIndex=-1;if(update){render();$('now').textContent='STOPPED';setStatus('Playback stopped.')}}
+$('add').addEventListener('click',()=>addPair());
+$('play').addEventListener('click',play);
+$('stop').addEventListener('click',()=>stopPlayback());
+$('pause').addEventListener('click',()=>{speechSynthesis.pause();setStatus('Paused.')});
+$('resume').addEventListener('click',()=>{speechSynthesis.resume();setStatus('Resumed.')});
+$('test1').addEventListener('click',()=>{stopPlayback(false);speak('Hello! This is the voice for person one.',selectedVoice('voice1'),runToken)});
+$('test2').addEventListener('click',()=>{stopPlayback(false);speak('Hello! This is the voice for person two.',selectedVoice('voice2'),runToken)});
+$('clear').addEventListener('click',()=>{stopPlayback(false);pairs=[];render();$('spoken').textContent='Your spoken text will appear here.';$('now').textContent='UP NEXT';setStatus('Conversation cleared.')});
+$('sample').addEventListener('click',()=>{stopPlayback(false);pairs=[{you:'Hey! Do you want to make a video today?',other:'Sure! What should the video be about?'},{you:'Maybe a funny story with two characters.',other:'That sounds great. Let’s get started!'}];render();setStatus('Example conversation loaded.')});
+$('rate').addEventListener('input',e=>$('rateValue').textContent=Number(e.target.value).toFixed(1)+'×');
+$('pitch').addEventListener('input',e=>$('pitchValue').textContent=Number(e.target.value).toFixed(1));
+render();
+</script>
+</body>
+</html>
